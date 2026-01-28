@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Hadith Reader - Responsive</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: { extend: { colors: { 'primary': '#128C7E', 'sidebar': '#1F2C34', 'chatbg': '#111B21', 'card': '#202C33' } } }
+    }
+  </script>
+  <style>
+    body { background: #111B21; color: #e9edef; font-family: 'Segoe UI', sans-serif; }
+    .hadith-title { background: #202C33; border-radius: 8px; padding: 12px 16px; margin-bottom: 8px; cursor: pointer; transition: background 0.2s; position: relative; }
+    .hadith-title:hover { background: #2A3942; }
+    .hadith-full { background: #202C33; border-radius: 8px; padding: 16px; margin-top: -8px; margin-bottom: 12px; display: none; font-size: 1.1rem; line-height: 1.8; white-space: pre-wrap; }
+    .pdf-title { color: #53bdeb; border-left: 4px solid #53bdeb; }
+    .chapter-item { padding: 14px 16px; border-bottom: 1px solid #2A3942; cursor: pointer; transition: background 0.2s; position: relative; }
+    .chapter-item:hover { background: #2A3942; }
+    .active-chapter { background: #2A3942; border-left: 4px solid #128C7E; font-weight: bold; }
+    .action-btn { cursor: pointer; font-size: 1.2rem; padding: 4px; border-radius: 4px; margin-left: 8px; }
+    .delete-btn { color: #ff5e5e; }
+    .actions { position: absolute; top: 10px; right: 10px; display: flex; z-index: 10; }
+
+    /* --- SCREEN QUERIES (RESPONSIVE CODE) --- */
+    @media (max-width: 768px) {
+      .sidebar-active #sidebar { display: flex; width: 100%; position: absolute; z-index: 50; height: 100%; }
+      #sidebar { display: none; }
+      #header { flex-direction: column; gap: 10px; align-items: flex-start; }
+      #chatSearch { width: 100% !important; }
+      .mobile-back-btn { display: block !important; }
+    }
+  </style>
+</head>
+<body class="h-screen flex overflow-hidden sidebar-active">
+
+  <div id="sidebar" class="w-80 bg-sidebar border-r border-gray-800 flex flex-col">
+    <div class="bg-sidebar p-4 flex items-center justify-between border-b border-gray-800">
+      <h1 class="text-xl font-semibold">Hadith Reader</h1>
+      <button id="newChapterBtn" class="bg-primary text-white px-4 py-1 rounded-full text-sm font-bold">+</button>
+    </div>
+    <div class="p-3 border-b border-gray-800">
+      <input id="globalSearch" placeholder="Chapter खोजें..." class="w-full p-2.5 rounded-lg bg-chatbg text-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-primary">
+    </div>
+    <div id="chaptersList" class="flex-1 overflow-y-auto"></div>
+  </div>
+
+  <div class="flex-1 flex flex-col bg-chatbg">
+    <div id="header" class="bg-sidebar p-4 flex items-center justify-between hidden border-b border-gray-800">
+      <div class="flex items-center gap-3">
+        <button onclick="toggleSidebar(true)" class="mobile-back-btn hidden bg-gray-700 px-3 py-1 rounded text-sm">← Back</button>
+        <h2 id="chapterTitle" class="text-lg md:text-xl font-semibold truncate"></h2>
+      </div>
+      <input id="chatSearch" placeholder="इस Chapter में खोजें..." class="p-2.5 rounded-lg bg-chatbg text-white placeholder-gray-500 w-full md:w-80 focus:outline-none">
+    </div>
+
+    <div id="contentArea" class="flex-1 overflow-y-auto p-4 md:p-6 space-y-3">
+      <div id="welcome" class="text-center text-gray-400 mt-20 text-lg">
+        <p>कोई Chapter चुनें या नया बनाएं</p>
+        <button onclick="toggleSidebar(true)" class="md:hidden mt-4 text-primary underline">Show Chapters</button>
+      </div>
+    </div>
+
+    <div id="inputArea" class="bg-sidebar border-t border-gray-700 p-4 flex gap-3 hidden">
+      <label class="cursor-pointer flex items-center">
+        <input type="file" id="fileInput" accept="application/pdf" class="hidden">
+        <span class="text-primary text-3xl font-bold">+</span>
+      </label>
+      <textarea id="messageInput" rows="1" placeholder="हदीस टाइप करें..." class="flex-1 p-3 rounded-2xl bg-chatbg text-white placeholder-gray-500 resize-none focus:outline-none"></textarea>
+      <button id="addBtn" class="bg-primary text-white px-4 md:px-6 py-2 rounded-2xl font-medium">ऐड</button>
+    </div>
+  </div>
+
+  <script>
+    let chapters = [];
+    let currentChapterId = null;
+
+    // Elements
+    const chaptersListEl = document.getElementById('chaptersList');
+    const contentArea = document.getElementById('contentArea');
+    const welcome = document.getElementById('welcome');
+    const header = document.getElementById('header');
+    const chapterTitleEl = document.getElementById('chapterTitle');
+    const chatSearch = document.getElementById('chatSearch');
+    const inputArea = document.getElementById('inputArea');
+    const messageInput = document.getElementById('messageInput');
+    const addBtn = document.getElementById('addBtn');
+    const fileInput = document.getElementById('fileInput');
+    const globalSearch = document.getElementById('globalSearch');
+    const newChapterBtn = document.getElementById('newChapterBtn');
+
+    // UI Toggle for Mobile
+    function toggleSidebar(show) {
+      if(show) {
+        document.body.classList.add('sidebar-active');
+      } else {
+        document.body.classList.remove('sidebar-active');
+      }
+    }
+
+    function init() {
+      const saved = localStorage.getItem('hadithChapters');
+      if (saved) chapters = JSON.parse(saved);
+      renderChapters();
+    }
+
+    function saveData() { localStorage.setItem('hadithChapters', JSON.stringify(chapters)); }
+
+    function renderChapters(filter = '') {
+      chaptersListEl.innerHTML = '';
+      let toShow = chapters.filter(ch => ch.title.toLowerCase().includes(filter.toLowerCase()));
+      if (toShow.length === 0) {
+        chaptersListEl.innerHTML = '<div class="p-4 text-center text-gray-400">No Chapters</div>';
+        return;
+      }
+      toShow.forEach(ch => {
+        const div = document.createElement('div');
+        div.className = `chapter-item relative ${currentChapterId === ch.id ? 'active-chapter' : ''}`;
+        div.innerHTML = `<div>${ch.title}</div><div class="text-xs text-gray-400 mt-1">${ch.entries.length} items</div>`;
+        
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        actions.innerHTML = `<span class="delete-btn action-btn" onclick="event.stopPropagation(); deleteChapter(${ch.id})">🗑️</span>`;
+        div.appendChild(actions);
+        
+        div.onclick = () => {
+            openChapter(ch.id);
+            if(window.innerWidth < 768) toggleSidebar(false); // Mobile pe select karne ke baad menu band ho jaye
+        };
+        chaptersListEl.appendChild(div);
+      });
+    }
+
+    function openChapter(id) {
+      currentChapterId = id;
+      const chapter = chapters.find(c => c.id === id);
+      chapterTitleEl.textContent = chapter.title;
+      header.classList.remove('hidden');
+      inputArea.classList.remove('hidden');
+      welcome.classList.add('hidden');
+      renderEntries(chapter);
+      renderChapters(globalSearch.value);
+    }
+
+    function renderEntries(chapter, filter = '') {
+      contentArea.innerHTML = '';
+      const filtered = chapter.entries.filter(e => 
+        (e.title || e.filename).toLowerCase().includes(filter.toLowerCase())
+      );
+
+      filtered.forEach(entry => {
+        const container = document.createElement('div');
+        const titleDiv = document.createElement('div');
+        titleDiv.className = `hadith-title flex justify-between items-center relative ${entry.type === 'pdf' ? 'pdf-title' : ''}`;
+        
+        titleDiv.innerHTML = `
+          <span class="font-medium pr-8">${entry.type === 'pdf' ? '📄 ' + entry.filename : entry.title}</span>
+          <span class="delete-btn action-btn actions" onclick="event.stopPropagation(); deleteEntry(${entry.id})">🗑️</span>
+        `;
+
+        if (entry.type === 'text') {
+          const fullDiv = document.createElement('div');
+          fullDiv.className = 'hadith-full';
+          fullDiv.innerHTML = entry.content.replace(/\n/g, '<br>');
+          titleDiv.onclick = () => fullDiv.style.display = fullDiv.style.display === 'none' ? 'block' : 'none';
+          container.appendChild(titleDiv);
+          container.appendChild(fullDiv);
+        } else {
+          titleDiv.onclick = () => {
+            const base64Data = entry.dataUrl.split(',')[1];
+            const blob = new Blob([Uint8Array.from(atob(base64Data), c => c.charCodeAt(0))], {type: 'application/pdf'});
+            const url = URL.createObjectURL(blob);
+            window.open(url, '_blank');
+          };
+          container.appendChild(titleDiv);
+        }
+        contentArea.appendChild(container);
+      });
+    }
+
+    window.deleteChapter = (id) => {
+      if(confirm('Delete Chapter?')) {
+        chapters = chapters.filter(c => c.id !== id);
+        saveData();
+        location.reload();
+      }
+    };
+
+    window.deleteEntry = (id) => {
+      const chapter = chapters.find(c => c.id === currentChapterId);
+      chapter.entries = chapter.entries.filter(e => e.id !== id);
+      saveData();
+      renderEntries(chapter);
+    };
+
+    newChapterBtn.onclick = () => {
+      const title = prompt('Chapter Name:');
+      if (title) {
+        const newCh = { id: Date.now(), title, entries: [] };
+        chapters.push(newCh);
+        saveData();
+        renderChapters();
+      }
+    };
+
+    addBtn.onclick = () => {
+      const text = messageInput.value.trim();
+      if (!text || !currentChapterId) return;
+      const chapter = chapters.find(c => c.id === currentChapterId);
+      const lines = text.split('\n');
+      chapter.entries.push({ id: Date.now(), type: 'text', title: lines[0], content: lines.slice(1).join('\n') || lines[0], timestamp: Date.now() });
+      messageInput.value = '';
+      saveData();
+      renderEntries(chapter);
+    };
+
+    fileInput.onchange = e => {
+      const file = e.target.files[0];
+      if (!file || !currentChapterId) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const chapter = chapters.find(c => c.id === currentChapterId);
+        chapter.entries.push({ id: Date.now(), type: 'pdf', filename: file.name, dataUrl: ev.target.result });
+        saveData();
+        renderEntries(chapter);
+      };
+      reader.readAsDataURL(file);
+    };
+
+    globalSearch.oninput = () => renderChapters(globalSearch.value);
+    chatSearch.oninput = () => renderEntries(chapters.find(c => c.id === currentChapterId), chatSearch.value);
+
+    init();
+  </script>
+</body>
+</html>
